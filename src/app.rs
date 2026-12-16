@@ -74,12 +74,14 @@ pub struct Theme {
 }
 
 impl Theme {
-    fn new(dark: bool) -> Self {
+    /// Without a system backdrop (Windows 10, Windows 11 21H2) a translucent tint shows the
+    /// desktop unblurred, so the panel takes acrylic's own opaque fallback colour instead.
+    fn new(dark: bool, acrylic: bool) -> Self {
         let accent = system_accent(dark);
         if dark {
             Self {
                 dark,
-                tint: Color::rgb(0x202020).a(0.50),
+                tint: if acrylic { Color::rgb(0x202020).a(0.50) } else { Color::rgb(0x2C2C2C) },
                 t1: Color::white(0.96),
                 t2: Color::white(0.66),
                 t3: Color::white(0.50),
@@ -95,7 +97,7 @@ impl Theme {
         } else {
             Self {
                 dark,
-                tint: Color::rgb(0xF6F6F6).a(0.55),
+                tint: if acrylic { Color::rgb(0xF6F6F6).a(0.55) } else { Color::rgb(0xF9F9F9) },
                 t1: Color::black(0.90),
                 t2: Color::black(0.64),
                 t3: Color::black(0.55),
@@ -295,6 +297,8 @@ pub struct App {
     pub store: Store,
     pub index: Index,
     pub theme: Theme,
+    /// DWMWA_SYSTEMBACKDROP_TYPE was accepted (Windows 11 22H2 and later).
+    pub acrylic: bool,
     pub anims: Anims,
     pub hots: Vec<Hot>,
     pub hover: Act,
@@ -414,10 +418,9 @@ pub fn run(updated: Option<String>) -> Result<()> {
             None,
         )?;
         // 亚克力底、圆角和阴影都交给系统合成器
-        let set = |attr: DWMWINDOWATTRIBUTE, v: i32| {
-            let _ = DwmSetWindowAttribute(hwnd, attr, &v as *const _ as _, 4);
-        };
-        set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW.0);
+        let backdrop = DWMSBT_TRANSIENTWINDOW.0;
+        let acrylic =
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const _ as _, 4).is_ok();
         let _ = DwmExtendFrameIntoClientArea(
             hwnd,
             &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 },
@@ -429,7 +432,7 @@ pub fn run(updated: Option<String>) -> Result<()> {
             config::save(&cfg);
         }
         let store = Store::load();
-        let theme = Theme::new(true);
+        let theme = Theme::new(true, acrylic);
         let mut app = App {
             hwnd,
             gfx: Some(Gfx::new()?),
@@ -438,6 +441,7 @@ pub fn run(updated: Option<String>) -> Result<()> {
             store,
             tray_icon: tray_icon(),
             theme,
+            acrylic,
             anims: Anims::default(),
             hots: Vec::new(),
             hover: Act::None,
@@ -922,7 +926,7 @@ impl App {
             "dark" => true,
             _ => !system_light_theme(),
         };
-        self.theme = Theme::new(dark);
+        self.theme = Theme::new(dark, self.acrylic);
         let v = dark as i32;
         let corner = self.corner_preference();
         unsafe {
